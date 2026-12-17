@@ -3,12 +3,13 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QThread, Signal
+from PySide6.QtGui import QImage
 
 from application.processing_worker import ProcessingWorker
 
 
 class ProcessingController(QObject):
-    preview_ready = Signal(object, object)
+    preview_ready = Signal(QImage, QImage)
     progress_changed = Signal(int, int, int)
     status_changed = Signal(str)
     finished = Signal(object)

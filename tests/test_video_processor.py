@@ -34,6 +34,39 @@ def make_video(path: Path, frame_count: int = 4) -> None:
     writer.release()
 
 
+class StubVideoWriter:
+    def __init__(self, opened: bool) -> None:
+        self.opened = opened
+        self.released = False
+        self.frames_written = 0
+
+    def isOpened(self) -> bool:
+        return self.opened
+
+    def write(self, frame: np.ndarray) -> None:
+        self.frames_written += 1
+
+    def release(self) -> None:
+        self.released = True
+
+
+def install_video_writers(monkeypatch, opened_states: list[bool]):
+    attempts: list[str] = []
+    writers: list[StubVideoWriter] = []
+    monkeypatch.setattr(
+        cv2, "VideoWriter_fourcc", lambda *codec: "".join(codec)
+    )
+
+    def create_writer(path, codec: str, fps: float, frame_size: tuple[int, int]):
+        attempts.append(codec)
+        writer = StubVideoWriter(opened_states[len(attempts) - 1])
+        writers.append(writer)
+        return writer
+
+    monkeypatch.setattr(cv2, "VideoWriter", create_writer)
+    return attempts, writers
+
+
 def test_counts_unique_track_ids(tmp_path: Path) -> None:
     input_path = tmp_path / "input.mp4"
     output_path = tmp_path / "processed.mp4"
@@ -78,21 +111,48 @@ def test_stop_keeps_partial_video_and_count(tmp_path: Path) -> None:
     assert output_path.is_file()
 
 
-def test_reports_unavailable_h264_writer(tmp_path: Path, monkeypatch) -> None:
+def test_uses_avc1_when_writer_opens(tmp_path: Path, monkeypatch) -> None:
     input_path = tmp_path / "input.mp4"
     output_path = tmp_path / "processed.mp4"
     make_video(input_path)
+    attempts, writers = install_video_writers(monkeypatch, [True])
 
-    class ClosedWriter:
-        def isOpened(self) -> bool:
-            return False
+    result = VideoProcessor().process(input_path, output_path, FakeDetector([[]] * 4))
 
-        def release(self) -> None:
-            pass
+    assert result.frames_processed == 4
+    assert attempts == ["avc1"]
+    assert writers[0].frames_written == 4
+    assert writers[0].released
 
-    monkeypatch.setattr(cv2, "VideoWriter", lambda *args: ClosedWriter())
 
-    with pytest.raises(VideoProcessingError, match="cannot write MP4/H.264"):
-        VideoProcessor().process(input_path, output_path, FakeDetector([[]]))
+def test_falls_back_to_mp4v_when_avc1_does_not_open(
+    tmp_path: Path, monkeypatch
+) -> None:
+    input_path = tmp_path / "input.mp4"
+    output_path = tmp_path / "processed.mp4"
+    make_video(input_path)
+    attempts, writers = install_video_writers(monkeypatch, [False, True])
 
+    result = VideoProcessor().process(input_path, output_path, FakeDetector([[]] * 4))
+
+    assert result.frames_processed == 4
+    assert attempts == ["avc1", "mp4v"]
+    assert writers[0].released
+    assert writers[1].frames_written == 4
+    assert writers[1].released
+
+
+def test_reports_when_both_video_codecs_are_unavailable(
+    tmp_path: Path, monkeypatch
+) -> None:
+    input_path = tmp_path / "input.mp4"
+    output_path = tmp_path / "processed.mp4"
+    make_video(input_path)
+    attempts, writers = install_video_writers(monkeypatch, [False, False])
+
+    with pytest.raises(VideoProcessingError, match="avc1 or mp4v"):
+        VideoProcessor().process(input_path, output_path, FakeDetector([[]] * 4))
+
+    assert attempts == ["avc1", "mp4v"]
+    assert all(writer.released for writer in writers)
     assert not output_path.exists()

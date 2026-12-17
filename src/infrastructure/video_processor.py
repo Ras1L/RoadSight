@@ -87,22 +87,10 @@ class VideoProcessor:
 
                 if writer is None:
                     output_file.parent.mkdir(parents=True, exist_ok=True)
-                    fourcc = cv2.VideoWriter_fourcc(*self._output_codec)
                     height, width = frame.shape[:2]
-                    writer = cv2.VideoWriter(
-                        str(output_file), fourcc, float(fps), (width, height)
+                    writer = self._open_writer(
+                        output_file, float(fps), (width, height)
                     )
-                    if not writer.isOpened():
-                        if self._output_codec == "avc1":
-                            raise VideoProcessingError(
-                                "OpenCV cannot write MP4/H.264 (avc1) in this "
-                                "environment. Check the installed video backend "
-                                "and encoder support."
-                            )
-                        raise VideoProcessingError(
-                            f"Cannot create output video with codec "
-                            f"{self._output_codec}: {output_file}"
-                        )
 
                 detections = detector.track(frame)
                 annotated = frame.copy()
@@ -140,6 +128,37 @@ class VideoProcessor:
                     output_file.unlink(missing_ok=True)
                 except OSError:
                     pass
+
+    def _open_writer(
+        self, output_file: Path, fps: float, frame_size: tuple[int, int]
+    ) -> cv2.VideoWriter:
+        codecs = [self._output_codec]
+        if self._output_codec == "avc1":
+            codecs.append("mp4v")
+
+        for codec in codecs:
+            writer: cv2.VideoWriter | None = None
+            try:
+                fourcc = cv2.VideoWriter_fourcc(*codec)
+                writer = cv2.VideoWriter(
+                    str(output_file), fourcc, fps, frame_size
+                )
+                if writer.isOpened():
+                    return writer
+            except cv2.error:
+                pass
+            if writer is not None:
+                writer.release()
+
+        if self._output_codec == "avc1":
+            raise VideoProcessingError(
+                f"OpenCV could not open a video writer using either codec "
+                f"avc1 or mp4v: {output_file}"
+            )
+        raise VideoProcessingError(
+            f"Cannot create output video with codec {self._output_codec}: "
+            f"{output_file}"
+        )
 
     @staticmethod
     def _draw_detection(frame: np.ndarray, detection: Detection) -> None:

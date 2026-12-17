@@ -143,6 +143,11 @@ class MainWindow(QMainWindow):
         self._output_path = path.resolve()
         self.output_label.setText(f"Результат: {self._output_path}")
 
+    @staticmethod
+    def _model_weights_path() -> Path:
+        project_root = Path(__file__).resolve().parents[2]
+        return project_root / "model" / "exp1" / "best.pt"
+
     def _start_processing(self) -> None:
         if self._input_path is None or self._output_path is None:
             QMessageBox.warning(self, "RoadSight", "Сначала выберите входное видео.")
@@ -155,14 +160,14 @@ class MainWindow(QMainWindow):
             )
             return
 
-        root = Path(__file__).resolve().parents[2]
-        weights_path = root / "model" / "best.pt"
         self._last_processed_frame = None
         self.count_label.setText("Уникальных ID объектов: 0")
         self.progress_bar.setValue(0)
         self.status_label.setText("Загрузка модели...")
         self._set_busy()
-        self._controller.start(self._input_path, self._output_path, weights_path)
+        self._controller.start(
+            self._input_path, self._output_path, self._model_weights_path()
+        )
 
     def _stop_processing(self) -> None:
         self._controller.stop()
